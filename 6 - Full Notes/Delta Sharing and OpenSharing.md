@@ -65,6 +65,7 @@ CDF must be enabled and history shared where required. A batch consumer records 
 - Same-metastore access generally does not require a share.
 
 ## Related Concepts
+- [[Unity Catalog and Metastores]] — governance boundaries and the distinction between service and metastore.
 - [[Data Lakes]] — file-backed storage and governance.
 - [[Separation of Storage and Compute]] — recipient compute can process remotely stored data.
 - [[Read Replicas]] and [[Replication Lag]] — physical replication differs from live shared access.
