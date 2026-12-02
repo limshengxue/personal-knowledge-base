@@ -38,6 +38,7 @@
 - [[Zero-Downtime Migrations]] coordinates compatible rolling changes and backfills.
 
 ## Copies and Data Distribution
+- [[Delta Sharing and OpenSharing]] explains governed live access to shared data without maintaining replicas.
 - [[Read Replicas]] moves suitable reads to copies.
 - [[Replication Lag]] explains stale reads and read-your-writes safeguards.
 - [[Database Sharding]] distributes subsets across nodes.
