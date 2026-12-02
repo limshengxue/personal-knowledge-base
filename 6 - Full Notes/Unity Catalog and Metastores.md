@@ -29,7 +29,7 @@ The SQL namespace is catalog.schema.table. The metastore is implicit in the work
 These are conceptual distinctions, not assertions about where each record is physically stored. Account-level identities (users, groups and service principals) and workspace assignments are managed at the account level and interact with UC.
 
 ## Workspace and Metastore
-A workspace is a development and execution environment containing notebooks, jobs and compute. Multiple workspaces can attach to a single regional metastore. Databricks generally recommends one metastore per region per account.
+A workspace is a development and execution environment containing notebooks, jobs and compute. Multiple workspaces can attach to a single regional metastore. Databricks uses at most one UC metastore per region per account in its standard architecture.
 
 ```mermaid
 flowchart TD
@@ -44,6 +44,39 @@ flowchart TD
 ```
 
 Within one metastore, use ordinary UC grants and respect workspace bindings. Across independent metastores, native Databricks-to-Databricks sharing exposes selected assets through a shared catalog without replicating source tables. See [[Delta Sharing and OpenSharing]].
+
+## Databricks Account and Regional Cardinality
+A Databricks account is the organizational administration boundary, not an individual user login. It manages account-level identities, workspace provisioning, metastore assignments and account configuration. Workspace administrators manage individual execution environments.
+
+- One account can contain multiple workspaces and multiple regional UC metastores.
+- The standard constraint is at most one UC metastore per account per region; a region need not have a metastore if unused.
+- Each UC-enabled workspace is assigned to one metastore in its region; multiple workspaces can share that metastore.
+- Each metastore contains many catalogs, each catalog many schemas, and each schema many tables and other assets.
+- Shares and recipients have a many-to-many relationship.
+
+## Environment Isolation
+Do not create a metastore for every team or DEV/UAT/PROD environment. Within a single account and region, use separate catalogs and, where appropriate, separate workspaces.
+
+| Catalog | DEV workspace | UAT workspace | PROD workspace |
+| --- | --- | --- | --- |
+| app_dev | Read/write | No access | No access |
+| app_uat | No access | Read/write | No access |
+| app_prod | No access | No access | Read/write |
+| enterprise_edw | Read-only | Read-only | Read-only |
+
+This is an illustrative policy, not the default. Workspace-catalog bindings restrict which workspaces can access a catalog and can impose read-only access; UC privileges separately govern which identities may perform operations. Both restrictions must permit access.
+
+A Databricks account is distinct from an Azure subscription. Workspaces in different Azure subscriptions can share a regional metastore when they belong to the same eligible Databricks account and satisfy assignment requirements. Cloud subscriptions isolate infrastructure and billing resources; catalogs and UC privileges govern data access.
+
+## Choosing the Sharing Mechanism
+| Situation | Approach |
+| --- | --- |
+| Same metastore | Ordinary UC grants and workspace bindings |
+| Different regional metastores | Databricks-to-Databricks OpenSharing |
+| Different Databricks accounts | Databricks-to-Databricks OpenSharing |
+| External non-Databricks consumer | Open sharing protocol |
+
+Verify actual metastore identifiers rather than assuming that workspace names, environment names or cloud subscriptions establish the governance boundary. See [[Delta Sharing and OpenSharing]].
 
 ## Metastore vs Delta Transaction Log
 | UC metastore | Delta transaction log |
@@ -82,6 +115,7 @@ Compare metastore identifiers between workspaces before deciding whether ordinar
 - [[System of Record and Derived Data]]
 
 # References
+- [Databricks Unity Catalog best practices](https://learn.microsoft.com/en-us/azure/databricks/data-governance/unity-catalog/best-practices)
 - [Unity Catalog overview](https://docs.databricks.com/aws/en/data-governance/unity-catalog/)
 - [Unity Catalog securable objects](https://docs.databricks.com/aws/en/data-governance/unity-catalog/securable-objects)
 - [Data lineage](https://docs.databricks.com/aws/en/data-governance/unity-catalog/data-lineage)
