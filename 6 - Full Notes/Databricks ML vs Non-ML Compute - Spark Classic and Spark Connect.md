@@ -108,6 +108,120 @@ Standard compute is intended for sharing infrastructure among independently auth
 
 Dedicated compute assigns a compute resource to one authorized user or group rather than providing the same multi-user execution model. That enables a broader programming surface. Dedicated is not a permission bypass: Unity Catalog permissions, workspace controls, cluster policies and supported platform features still apply. Spark Connect as an open-source transport is not itself the full security model; authentication, authorization and process isolation must also be provided by the platform.
 
+## Access control: shared compute is not shared identity
+
+**The important distinction is not how many people can use a cluster. It is whether the platform can safely enforce different identities inside the same compute environment.**
+
+Separate three authorization questions:
+
+| Layer | What it controls | Example |
+| --- | --- | --- |
+| Compute ACL / assignment | Who may use the compute resource? | `CAN ATTACH TO`, plus the Dedicated assigned-principal restriction |
+| Execution identity | Whose permissions authorize a workload? | Notebook user, job Run as identity, or Dedicated assigned principal |
+| Unity Catalog | Which data and operations may that identity access? | `USE CATALOG`, `USE SCHEMA`, `SELECT`, `MODIFY`, row filters and column masks |
+
+Compute permission alone never grants table permission. Job permission to start a run likewise does not make the triggering user the execution identity.
+
+### Standard: isolate workloads inside a shared cluster
+
+Lakeguard separates untrusted application code from the trusted Spark engine and from other users:
+
+- Client code runs in isolated container environments, rather than sharing direct access to the driver's JVM or classpath.
+- Spark Connect limits client-driver communication to supported requests over gRPC. A client can submit DataFrame plans but cannot manipulate arbitrary server-side JVM objects.
+- User-defined code on executors is also sandboxed, including restrictions on network egress. Merely isolating the notebook client would not be enough if a UDF could access the host environment.
+- The engine enforces Unity Catalog permissions and fine-grained data policies for the effective execution identity before exposing permitted results.
+
+```mermaid
+flowchart TD
+    A["User A client sandbox"] -->|"Authenticated requests"| S["Trusted Spark engine / Unity Catalog enforcement"]
+    B["User B client sandbox"] -->|"Authenticated requests"| S
+    S --> E["Spark executors"]
+    E --- U["Isolated UDF execution"]
+    S -->|"A-authorized results"| A
+    S -->|"B-authorized results"| B
+```
+
+This is logical/process isolation, not a separate physical cluster per user. Spark Connect helps define the API boundary; Lakeguard provides additional security enforcement. The protocol itself is not the entire access-control mechanism.
+
+### Dedicated: one assigned principal is the compute trust boundary
+
+Classic Spark gives code greater access to shared JVM-side state and host resources. A group member with broader personal table permissions could otherwise bring sensitive data into an environment shared with a member lacking those permissions. Enforcing separate personal permissions at query submission would not sufficiently protect the data after retrieval.
+
+Dedicated compute instead restricts the cluster to an assigned principal:
+
+- **Individual assignment:** the allowed user's identity governs the workload.
+- **Group assignment:** authorized group members or users allowed to assume the group can share the cluster. Workloads use the assigned group's permissions for cluster-side operations. The user's personal grants do not augment those permissions. This resembles assuming a role rather than pooling everyone’s individual privileges.
+- Group compute requires compatible Unity Catalog configuration and DBR 15.4 or later; users must meet both compute attachment and group membership/assumption requirements. Merely granting a compute ACL does not change its assigned identity.
+- Workspace/notebook-context actions can have different permission checks (e.g. `%run` versus cluster-side `dbutils.notebook.run()`).
+
+```mermaid
+flowchart TD
+    A["Authorized member A"] --> G["Assume assigned group role"]
+    B["Authorized member B"] --> G
+    G --> C["Dedicated compute: shared Spark Classic environment"]
+    C --> U["Unity Catalog evaluates group permissions"]
+```
+
+This makes broader Spark APIs possible within the assigned trust boundary. Dedicated still enforces data and workspace permissions; the mode is not a way to bypass authorization.
+
+### Worked example: same cluster, different execution identity
+
+Assume these grants and that all required catalog/schema permissions are satisfied:
+
+| Principal | `sales.quantity` table | `sales.revenue` table |
+| --- | --- | --- |
+| Analyst A | SELECT | SELECT |
+| Analyst B | SELECT | None |
+| Analytics group | SELECT | None |
+
+| Scenario | Effective data-access identity | Can read revenue? |
+| --- | --- | --- |
+| A's notebook on Standard | Analyst A | Yes |
+| B's notebook on Standard | Analyst B | No |
+| Standard Spark job, Run as A | Analyst A | Yes |
+| Same Standard Spark job, Run as B | Analyst B | No |
+| A's notebook on Dedicated assigned to Analytics group | Analytics group | No |
+| B's notebook on the same Dedicated group cluster | Analytics group | No |
+| Job configured to run as Analytics group on its group cluster | Analytics group | No |
+
+If the Analytics group is granted revenue access, both authorized members using its Dedicated cluster can read revenue under the group identity. Granting access only to A has no such effect.
+
+### Job Run as versus who starts the job
+
+- The job ACL controls who can view, trigger, or change a job; the **Run as** setting governs its ordinary Spark/notebook task execution privileges on Standard compute.
+- If A clicks Run Now but Run as is B, the job checks B's grants. Changing the initiator does not elevate data access.
+- Production jobs generally use a least-privilege service principal for a stable identity independent of staff changes. Users with authority to modify job code must be trusted to run code as that configured identity.
+- Where group Run as is available, set it to the assigned group for group Dedicated compute. In the documented group-job behavior, a task using Dedicated compute assigned to another principal executes as that compute's assigned principal instead. Do not conflate the job-level configuration and task compute identity.
+- SQL query/alert tasks have their own sharing-mode nuances: an asset set to run as its owner can use that owner's identity rather than the job Run as. Check task type and asset settings.
+
+To confirm the active session principal, use the following in a compatible SQL/notebook session:
+
+```sql
+SELECT session_user();
+```
+
+On group Dedicated compute the result identifies the group. For debugging, also inspect the job Run as, task assignment and Unity Catalog grants.
+
+### Row filters and column masks: why Dedicated may require serverless
+
+Table-level SELECT permission and fine-grained access control (FGAC) are different. For example, a principal can be allowed to read a table while seeing only authorized regions or masked values.
+
+- **Standard:** the isolated engine can enforce filtering and masking within the compute environment without exposing raw values to user code.
+- **Dedicated:** since Classic code can access more of the machine/engine, loading unfiltered data there before applying a mask would undermine the protection. Databricks delegates the required FGAC query to Lakeguard-isolated serverless compute and returns only the authorized result to Dedicated through temporary internal cloud storage (Cloud Fetch).
+
+```mermaid
+flowchart LR
+    D["Dedicated query"] --> S["Isolated serverless filtering"]
+    T["Protected Unity Catalog table"] --> S
+    S -->|"Authorized rows / masked values only"| D
+```
+
+For supported FGAC reads on Dedicated, DBR 15.4 LTS or later and workspace serverless enablement are required; write support begins with DBR 16.3 for supported operations. ABAC and some other features have additional version and compute requirements. Standard does not require the same dedicated-to-serverless delegation for native enforcement.
+
+This explains a migration symptom: a protected table may be readable on Standard but unavailable on Dedicated even at a modern DBR if the required governance or serverless capability is missing. An approved pre-filtered/prepared Delta table can be a legitimate alternative when the platform team explicitly authorizes its contents and grants; never materialize unmasked data merely to evade a policy. Confirm the actual workspace configuration, table policy and error before diagnosing the cause. Serverless filtering can also incur additional usage cost.
+
+**Mental model:** Standard shares hardware while isolating principals; Dedicated assigns a broader execution environment to one trusted principal. Unity Catalog remains the authority for data access in both.
+
 ## Practical coding examples
 
 ### 1. RDD operation versus DataFrame operation
@@ -302,7 +416,11 @@ Treat a missing API individually: an upgrade or structured replacement may avoid
 7. Does Dedicated mean Classic for every client? **No; an external Databricks Connect application still uses Connect.**
 8. Which Spark version introduced DataFrame local checkpointing support for Connect? **Spark 4.0; verify the deployed platform.**
 
-**Memorize: runtime = libraries; access mode = isolation; client = API boundary.**
+9. Can several people use Dedicated compute? **Yes, when assigned to an eligible group; cluster-side actions use group permissions, not each member's personal permissions.**
+10. If A starts a Standard Spark job configured with Run as B, whose permissions apply? **B's, not A's.**
+11. Why might a masked table require serverless when queried from Dedicated? **Filtering must occur outside the privileged Classic environment before the permitted result returns.**
+
+**Memorize: runtime = libraries; access mode = isolation; client = API boundary; execution identity = whose permissions apply.**
 
 ## References
 
@@ -315,5 +433,11 @@ Treat a missing API individually: an upgrade or structured replacement may avoid
 - [Apache Spark: Spark Connect overview and supported APIs](https://spark.apache.org/docs/latest/spark-connect-overview.html)
 - [Apache Spark: DataFrame.localCheckpoint API](https://spark.apache.org/docs/latest/api/python/reference/pyspark.sql/api/pyspark.sql.DataFrame.localCheckpoint.html)
 - [Azure Databricks: DBR 17.3 LTS release notes](https://learn.microsoft.com/en-us/azure/databricks/release-notes/runtime/17.3lts)
+
+- [Azure Databricks: Lakeguard user isolation](https://learn.microsoft.com/en-us/azure/databricks/compute/lakeguard)
+- [Azure Databricks: Dedicated compute group access](https://learn.microsoft.com/en-us/azure/databricks/compute/group-access)
+- [Azure Databricks: Lakeflow Jobs identities, permissions, and privileges](https://learn.microsoft.com/en-us/azure/databricks/jobs/privileges)
+- [Azure Databricks: Fine-grained access control on dedicated compute](https://learn.microsoft.com/en-us/azure/databricks/compute/single-user-fgac)
+- [Azure Databricks: Row filters and column masks](https://learn.microsoft.com/en-us/azure/databricks/data-governance/unity-catalog/filters-and-masks/)
 
 Documentation verified December 2026. Code is illustrative; run probes on the target workspace to validate runtime-specific behavior.
