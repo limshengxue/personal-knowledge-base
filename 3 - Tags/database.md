@@ -14,11 +14,13 @@
 
 ## Storage and State Changes
 - [[Append-Only Log Storage]] and [[Hash Indexes and Log Compaction]] explain log-based key/value storage.
+- [[Write-Ahead Logging (WAL)]] explains database crash recovery and write ordering.
 - [[Event Sourcing]] and [[CQRS]] explain history-based state and separate read models.
 
 ## Transactions and Concurrent Correctness
 - [[PostgreSQL Transactions and Isolation Levels]] distinguishes atomicity, business invariants, isolation, and durability.
 - [[Race Conditions]] explains stale check-then-act decisions and conditional inventory updates.
+- [[Idempotency]] explains atomic deduplication and safe retries.
 - [[Deadlocks]] explains circular lock waits and whole-transaction retry.
 
 - [[Optimistic Locking]] checks for stale versions before accepting updates.

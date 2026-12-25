@@ -16,6 +16,7 @@ Each mechanism changes user-visible behavior. Rejection and delayed work should 
 ## Related Concepts
 - [[Response Time and Tail Latency]]
 - [[Reliability and Fault Tolerance]]
+- [[Idempotency]]
 
 # References
 - [[2 - Source Materials/Books/Design Data-Intensive Application/2.1 Non Functional Requirements]]

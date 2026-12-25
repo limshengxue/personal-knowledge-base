@@ -28,6 +28,7 @@ Agentic AI combines language models with tools, context, planning, execution, an
 
 - [[Subagents]]
 - [[Agent Teams and Orchestration]]
+- [[Durable Workflow Execution and Deterministic Replay]] — persistent workflow recovery, nondeterministic model calls, and side effects.
 - [[AI Cooperative Framework]]
 - [[Headless Coding Agent Automation]]
 

@@ -20,6 +20,9 @@ An event history can explain how state arose and permit new projections or rebui
 ## Related Concepts
 - [[Event Streaming and Log-Based Storage]]
 - [[CQRS]]
+- [[Write-Ahead Logging (WAL)]]
+- [[Durable Workflow Execution and Deterministic Replay]]
+- [[Idempotency]]
 - [[System of Record and Derived Data]]
 
 # References

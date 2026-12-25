@@ -35,6 +35,9 @@ Software architecture organizes responsibilities, dependencies, abstractions, an
 ## Data System Qualities
 
 - [[Reliability and Fault Tolerance]]
+- [[Write-Ahead Logging (WAL)]] — recoverable storage changes.
+- [[Durable Workflow Execution and Deterministic Replay]] — persisted orchestration and recovery.
+- [[Idempotency]] — safe retries and duplicate effects.
 - [[Scalability and Load]]
 - [[Response Time and Tail Latency]]
 - [[Overload and Retry Storms]]
