@@ -11,6 +11,8 @@ The server translates requested fields into calls to services or database querie
 GraphQL gives clients flexibility as screens change, but the translation layer and query planning become part of the backend's ongoing work.
 
 ## Related Concepts
+- [[Interface Definition Languages]]
+- [[REST, RPC and gRPC]]
 - [[Declarative Query Languages]]
 - [[Graph Data Models]]
 

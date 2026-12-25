@@ -45,6 +45,12 @@ Software architecture organizes responsibilities, dependencies, abstractions, an
 - [[Evolvability]]
 - [[Separation of Storage and Compute]]
 
+## API Communication and Contracts
+
+- [[REST, RPC and gRPC]]
+- [[Interface Definition Languages]]
+- [[GraphQL]]
+
 ## Framework Applications
 
 - [[FastAPI Dependency Injection]]

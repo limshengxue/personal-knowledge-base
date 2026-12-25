@@ -97,17 +97,57 @@ The record is only **8 bytes**, because the writer's schema specifies field name
 
 The decoder must have access to the **writer's schema** to interpret the bytes correctly. The schema might be included in a container-file header or identified via an external registry.
 
+## Protocol Buffers: Schema-Based, Tagged Binary Encoding
+
+Unlike Avro, Protobuf stores a field number plus wire type for each encoded field. Field names are not stored; the reader uses the message schema to interpret field numbers and declared types. This allows unknown fields to be skipped based on the wire type.
+
+```protobuf
+message User {
+    string name = 1;
+    int32 age = 2;
+}
+```
+
+For the same Martin/25 example, the bare binary payload is:
+
+```text
+0A 06 4D 61 72 74 69 6E 10 19
+```
+
+- 0A: field 1, length-delimited; 06: six-byte string length.
+- Next six bytes: Martin.
+- 10: field 2, varint; 19: integer 25.
+- Total: 10 bytes for this record, excluding framing or schema overhead.
+
+A tag is encoded as `(field_number << 3) | wire_type`. Protobuf field numbers are stable identifiers; do not renumber or reuse retired ones. Reserve removed numbers and names as appropriate. Unlike Avro's writer/reader resolution, compatible Protobuf message evolution primarily depends on keeping field numbers and wire/semantic compatibility stable.
+
+### ZigZag and Varint
+
+ZigZag maps signed integers near zero to small unsigned values: 0 -> 0, -1 -> 1, 1 -> 2, -2 -> 3, 2 -> 4.
+
+```python
+def zigzag_encode(n):
+    return 2 * n if n >= 0 else -2 * n - 1
+
+def zigzag_decode(z):
+    return z // 2 if z % 2 == 0 else -(z // 2) - 1
+```
+
+Varint writes seven payload bits per byte, using the high bit to indicate continuation. ZigZag is a reversible mapping, not compression by itself; it makes signed values efficient for Varint.
+
+Avro int/long use ZigZag + variable-length encoding. Protobuf uses ZigZag specifically for sint32/sint64; ordinary int32/int64 use varint without ZigZag and negative values require ten payload bytes. Protobuf is independent of gRPC, though it is gRPC's typical serialization format and IDL. See [[REST, RPC and gRPC]].
+
 ## Comparison
 
-| Property | JSON | MessagePack | Avro binary |
-| --- | --- | --- | --- |
-| Encoding | Text | Binary | Binary |
-| Schema required for decoding | No | No | Yes |
-| Field names in every record | Yes | Yes | No |
-| Generic decoder can identify types without schema | Yes | Yes | No |
-| Schema evolution | Application-managed | Application-managed | Writer/reader schema resolution |
-| Example raw record size | 26 B | 18 B | 8 B |
-| Main use cases | HTTP APIs, interoperability | RPC, compact payloads, caching | Event streaming, data pipelines, durable data contracts |
+| Property | JSON | MessagePack | Avro binary | Protobuf |
+| --- | --- | --- | --- | --- |
+| Encoding | Text | Binary | Binary | Binary |
+| Schema required for decoding | No | No | Yes | Yes for typed/named fields |
+| Field names in every record | Yes | Yes | No | No (field numbers instead) |
+| Generic decoder can identify types without schema | Yes | Yes | No | Wire types only |
+| Schema evolution | Application-managed | Application-managed | Writer/reader schema resolution | Stable field numbers/types |
+| Example raw record size | 26 B | 18 B | 8 B | 10 B |
+| Main use cases | HTTP APIs, interoperability | RPC, compact payloads, caching | Event streaming, data pipelines, durable data contracts | RPC, events, compact typed messages |
 
 These are raw record sizes for this specific ASCII example, excluding schema distribution, framing and compression. Actual savings vary with the data; compression can also reduce repeated field names.
 
@@ -152,6 +192,8 @@ See [[Kafka Confluent Schema Registry]] and [[Kafka Producers and Consumers]].
 
 ## Related Concepts
 
+- [[Interface Definition Languages]]
+- [[REST, RPC and gRPC]]
 - [[Kafka Confluent Schema Registry]]
 - [[Kafka Topics and Messages]]
 - [[Kafka Producers and Consumers]]
@@ -161,3 +203,4 @@ See [[Kafka Confluent Schema Registry]] and [[Kafka Producers and Consumers]].
 - Designing Data-Intensive Applications, Chapter 5, Example 5-2 (user-provided excerpt and discussion, 2026-12-25).
 - MessagePack format specification: https://github.com/msgpack/msgpack/blob/master/spec.md
 - Apache Avro specification: https://avro.apache.org/docs/current/specification/
+- Protobuf wire encoding: https://protobuf.dev/programming-guides/encoding/
