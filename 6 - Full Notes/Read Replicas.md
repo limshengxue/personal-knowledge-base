@@ -15,6 +15,8 @@ Maintain another copy of data to serve suitable reads without making the primary
 
 The replica is a copy, not a shard containing a different customer's records. [[Database Sharding]] distributes different subsets instead.
 
+See [[Database Replication Strategies]] for the distinction between physical WAL shipping, logical row changes and statement replay.
+
 ## Choose Reads by Their Requirements
 A report that tolerates a slightly older view may be a good candidate. A just-completed checkout that must immediately show its own order needs a read-your-writes strategy. Authorization or inventory decisions must be designed for their correctness requirements rather than routed casually to a stale copy.
 

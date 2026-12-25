@@ -42,6 +42,7 @@
 ## Copies and Data Distribution
 - [[Unity Catalog and Metastores]] distinguishes governance services, metadata boundaries and workspace access.
 - [[Delta Sharing and OpenSharing]] explains governed live access to shared data without maintaining replicas.
+- [[Database Replication Strategies]] compares SQL statement replay, physical WAL shipping, and logical row-change replication.
 - [[Read Replicas]] moves suitable reads to copies.
 - [[Replication Lag]] explains stale reads and read-your-writes safeguards.
 - [[Database Sharding]] distributes subsets across nodes.

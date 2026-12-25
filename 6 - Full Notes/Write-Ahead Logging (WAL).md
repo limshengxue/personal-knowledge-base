@@ -52,6 +52,7 @@ See [[Durable Workflow Execution and Deterministic Replay]] and [[Idempotency]].
 
 ## Related Concepts
 
+- [[Database Replication Strategies]] compares direct WAL shipping and logical decoding with statement-based replication.
 - [[Append-Only Log Storage]]
 - [[Event Sourcing]]
 - [[PostgreSQL Transactions and Isolation Levels]]
