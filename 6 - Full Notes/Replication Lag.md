@@ -29,6 +29,10 @@ The replica's maximum updated_at exceeds A's timestamp, yet A is missing. Compar
 
 Checking a reliable version on the exact row can prove that row reached the desired version, but does not establish completeness of a whole list or unrelated rows. Deletes also make a simple row-timestamp scheme inadequate.
 
+## Related Read Consistency Guarantees
+
+[[Replica Read Consistency Guarantees]] compares read-your-writes with monotonic reads (no backwards movement in a session's observed history) and consistent prefix reads (no visibility gaps that violate write ordering).
+
 ## Other Pitfalls
 - Sleeping one second is a heuristic, not a guarantee.
 - Time since the last replayed transaction is not a perfect lag measure: an idle primary may have nothing new to send.

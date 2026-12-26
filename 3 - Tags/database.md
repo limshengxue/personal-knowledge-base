@@ -45,6 +45,7 @@
 - [[Database Replication Strategies]] compares SQL statement replay, physical WAL shipping, and logical row-change replication.
 - [[Read Replicas]] moves suitable reads to copies.
 - [[Replication Lag]] explains stale reads and read-your-writes safeguards.
+- [[Replica Read Consistency Guarantees]] compares read-your-writes, monotonic reads and consistent prefix reads.
 - [[Database Sharding]] distributes subsets across nodes.
 - [[Table Partitioning]] organizes one logical table into manageable pieces.
 

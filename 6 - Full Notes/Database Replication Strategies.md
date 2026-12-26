@@ -145,6 +145,7 @@ See [[Replication Lag]] for read-your-writes and apply-position checks, and [[Re
 - [[Write-Ahead Logging (WAL)]]
 - [[Read Replicas]]
 - [[Replication Lag]]
+- [[Replica Read Consistency Guarantees]]
 - [[System of Record and Derived Data]]
 - [[Idempotency]]
 - [[Event Streaming and Log-Based Storage]]
