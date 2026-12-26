@@ -103,6 +103,7 @@ A single stale read may satisfy all three guarantees when it respects the client
 - [[Replication Lag]]
 - [[Read Replicas]]
 - [[Database Replication Strategies]]
+- [[CRDT vs Operational Transformation]]
 - [[Database Sharding]]
 - [[PostgreSQL Transactions and Isolation Levels]]
 

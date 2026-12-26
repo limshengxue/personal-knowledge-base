@@ -46,6 +46,7 @@
 - [[Read Replicas]] moves suitable reads to copies.
 - [[Replication Lag]] explains stale reads and read-your-writes safeguards.
 - [[Replica Read Consistency Guarantees]] compares read-your-writes, monotonic reads and consistent prefix reads.
+- [[CRDT vs Operational Transformation]] explains how concurrent edits can converge across replicas.
 - [[Database Sharding]] distributes subsets across nodes.
 - [[Table Partitioning]] organizes one logical table into manageable pieces.
 
