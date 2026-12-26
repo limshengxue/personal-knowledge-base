@@ -4,6 +4,7 @@
 - [[Concurrency vs Parallelism]] distinguishes overlapping progress from simultaneous execution.
 - [[Race Conditions]] explains why interleaving shared-state operations can change correctness.
 - [[CRDT vs Operational Transformation]] compares deterministic merges and operation transformation for concurrent collaborative edits.
+- [[Version Vectors]] explains causal ordering and detecting concurrent writes.
 - [[Deadlocks]] explains circular waiting for held resources.
 - [[PostgreSQL Transactions and Isolation Levels]] covers database concurrency guarantees and retries.
 

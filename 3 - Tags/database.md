@@ -43,6 +43,8 @@
 - [[Unity Catalog and Metastores]] distinguishes governance services, metadata boundaries and workspace access.
 - [[Delta Sharing and OpenSharing]] explains governed live access to shared data without maintaining replicas.
 - [[Database Replication Strategies]] compares SQL statement replay, physical WAL shipping, and logical row-change replication.
+- [[Leaderless Replication and Quorum Consistency]] explains quorum intersection, failed writes and blocking read repair.
+- [[Version Vectors]] detects causal supersession and concurrent versions.
 - [[Read Replicas]] moves suitable reads to copies.
 - [[Replication Lag]] explains stale reads and read-your-writes safeguards.
 - [[Replica Read Consistency Guarantees]] compares read-your-writes, monotonic reads and consistent prefix reads.

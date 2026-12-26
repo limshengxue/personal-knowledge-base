@@ -141,6 +141,8 @@ There is no universal CPU, memory or bandwidth winner. The number of participant
 
 [[Replica Read Consistency Guarantees]] covers which versions readers may observe. Convergence alone does not provide monotonic reads, read-your-writes across arbitrary replica switches, or a globally ordered prefix. Those guarantees depend on session and system design.
 
+[[Version Vectors]] can identify causal supersession and concurrency. The CRDT's merge rules determine how the concurrent data changes are reconciled.
+
 [[Idempotency]] is related to duplicate handling, but a data type's merge properties do not make external side effects idempotent.
 
 ## Mental Model

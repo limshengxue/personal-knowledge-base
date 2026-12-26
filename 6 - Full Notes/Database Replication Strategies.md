@@ -142,6 +142,8 @@ See [[Replication Lag]] for read-your-writes and apply-position checks, and [[Re
 
 ## Related Concepts
 
+- [[Leaderless Replication and Quorum Consistency]]
+- [[Version Vectors]]
 - [[Write-Ahead Logging (WAL)]]
 - [[Read Replicas]]
 - [[Replication Lag]]
