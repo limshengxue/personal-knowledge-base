@@ -152,6 +152,29 @@ The key distinction: Read Committed refreshes the visibility boundary per ordina
 
 PostgreSQL's Repeatable Read also prevents phantom reads: concurrent commits do not change the matching row set observed by repeated queries with the same condition. It still does not provide all Serializable guarantees.
 
+#### Phantom Reads: When the Matching Row Set Changes
+
+A nonrepeatable read is a change to the value or existence of a previously read row. A phantom read concerns a repeated query's predicate: concurrent committed changes cause a different set of rows to match.
+
+Example: initially two pending orders exist.
+
+| Step | Transaction A (Read Committed) | Transaction B |
+| --- | --- | --- |
+| 1 | SELECT COUNT(*) FROM orders WHERE status = 'pending' -> 2 | |
+| 2 | | INSERT new pending order; COMMIT |
+| 3 | Repeat the same query -> 3 | |
+
+The newly matching order is the phantom. An existing row changing status or a matching row being deleted can also change the result set.
+
+Why locking already-read rows is insufficient: the newly inserted row did not exist when A acquired its locks. Protecting a search condition requires protecting the relevant range/predicate, or using a stable snapshot for repeatable visibility.
+
+- PostgreSQL Read Committed allows phantoms; each ordinary statement has a new snapshot.
+- PostgreSQL Repeatable Read prevents this read anomaly by retaining its snapshot, although it does not stop other transactions inserting rows.
+- Serializable protects against nonserializable dependencies involving predicates, not just different observed results. A stable snapshot can hide new rows and still allow inconsistent write decisions.
+- Lock-based Serializable implementations can use key-range, gap or predicate locking to protect qualifying rows and potential new matches. PostgreSQL's SSI predicate locks are instead nonblocking dependency-tracking metadata.
+
+Example of a predicate-based write anomaly: two transactions both observe no reservation for a room at the requested time and insert different reservation rows. Since neither overwrites the other's row, same-row conflict detection alone is inadequate. A suitable exclusion/unique constraint (depending on the invariant), a shared resource lock or Serializable isolation can enforce the booking rule.
+
 #### Can Repeatable Read Still Allow Lost Updates?
 
 A lost update occurs when two transactions read the same state, independently calculate their changes and one overwrites the other's committed result.
@@ -241,10 +264,111 @@ Business rule: At least one of doctors A and B must remain on call.
 
 This is write skew. Each decision looks reasonable within its own stable view, but the combined result is invalid.
 
+| Step | Transaction A | Transaction B |
+| --- | --- | --- |
+| 1 | Read A = on, B = on | |
+| 2 | | Read A = on, B = on |
+| 3 | UPDATE doctors SET on_call = false WHERE id = 'A' | |
+| 4 | | UPDATE doctors SET on_call = false WHERE id = 'B' |
+| 5 | COMMIT | COMMIT |
+
+Final state: A = off and B = off. Neither transaction overwrites the same row, so there is no lost update. Snapshot isolation's same-row write conflict rule does not catch the cross-row read/write dependencies.
+
+If A really ran before B, B would see only one doctor on call and refuse to go off duty. If B ran before A, A would refuse. Therefore the observed outcome is not equivalent to either serial order.
+
+Prevention:
+- Use Serializable for every transaction participating in the invariant and retry aborted transactions.
+- Explicitly lock all relevant existing rows before evaluating the invariant, in a consistent order (and consider new rows/predicates too).
+- Materialize the shared invariant into a guard/resource row that every competing transaction locks or updates, then re-evaluate it using appropriate isolation and visibility.
+- Prefer a database-enforced constraint where the rule can be expressed correctly.
+
+| Anomaly | Conflict pattern |
+| --- | --- |
+| Lost update | Two read-modify-write operations overwrite the same item using stale values |
+| Write skew | Transactions read overlapping state and write different items, violating a shared invariant |
+| Phantom read | A repeated predicate query returns a different matching set |
+
+A phantom read is a read phenomenon; a predicate-based write skew is a correctness failure. A transaction snapshot can prevent the former and still permit the latter.
+
 ### Serializable
 Successful transactions must have an overall effect equivalent to some serial ordering of those transactions.
 
 This does not physically limit all transaction execution to one at a time. PostgreSQL can execute transactions concurrently but may abort a transaction when conflicts make a safe outcome impossible. The application must retry the entire transaction.
+
+#### Actual Serial Execution vs Serializable Isolation
+
+Serial execution means there is no interleaving between transactions: one transaction runs from start to finish before the next begins. Serializability means the observable result is equivalent to a serial execution, even if the database actually interleaves transactions.
+
+```text
+Actual serial execution:
+  [ A: read -> write -> commit ][ B: read -> write -> commit ]
+
+Serializable concurrent execution:
+  A: [ read -------- write ---- commit ]
+  B:       [ read -- write ----------- abort/retry ]
+```
+
+Three major implementation approaches:
+
+| Approach | Mechanism | Main trade-off |
+| --- | --- | --- |
+| Actual serial execution | One execution lane processes each transaction to completion | Simple local concurrency model, limited by lane capacity and stalls |
+| Two-phase locking (2PL) | Acquire conflicting read/write and predicate/range locks; retain locks according to protocol | Waiting, lock management and deadlocks |
+| Serializable Snapshot Isolation (SSI) | Use snapshots, track read/write dependencies, abort transactions when dangerous patterns threaten serializability | Dependency-tracking overhead and retries |
+
+PostgreSQL Serializable uses SSI, not a single transaction execution thread. Its predicate-read tracking identifies when a concurrent write could have changed a prior read result. The database can abort a transaction to prevent unsafe histories, including write skew. A serialization failure is not a database crash; it is a correctness-preserving rejection.
+
+#### Why Actual Single-Threaded Serial Execution Became Feasible
+
+Traditional disk-oriented databases interleave transactions partly because a thread waiting for a random disk read could otherwise leave the CPU idle. Two workload/hardware changes made an alternative practical:
+
+1. **Large, affordable RAM:** An OLTP dataset (or its active working set, including indexes and metadata) can fit in memory. Most record lookups and updates no longer stall on random disk I/O during execution.
+2. **Short OLTP transactions:** Operational transactions typically read and update a small number of indexed records. Long scans and analytics can often run on separate systems or suitable read paths, rather than blocking the transaction lane.
+
+A third architectural change is crucial:
+
+3. **Stored procedures or complete transaction requests:** Instead of executing one SQL statement, waiting for the client to decide, then executing another, send the transaction logic and input parameters to the database together. Execute it without network round trips or user/external-service waits between statements.
+
+```text
+Interactive transaction:
+  client -> SELECT -> client decision -> UPDATE -> client -> COMMIT
+                    ^ network and application stalls
+
+Stored procedure invocation:
+  client -> [read -> validate -> write -> commit] -> client
+             one uninterrupted transaction execution
+```
+
+If each transaction completes quickly without waiting on storage or clients, executing one at a time can be efficient. It removes much of the local concurrency-control bookkeeping, such as fine-grained transaction locks, lock contention and deadlock handling for transactions confined to the same execution lane.
+
+Illustrative capacity calculation (not a benchmark): if one partition executes a transaction in 100 microseconds on average and there are no other bottlenecks, its ideal service capacity is 10,000 transactions/second. A single 1-second transaction can instead occupy the lane for as long as 10,000 of those short transactions, creating head-of-line blocking. Queues and tail latency rise sharply as utilization approaches saturation.
+
+#### Scaling Serial Execution Across CPU Cores
+
+One execution lane does not mean the entire database server must use only one CPU core.
+
+- Partition the data, for example by customer ID or warehouse ID.
+- Assign one serial transaction execution lane to each partition.
+- Run transactions on independent partitions concurrently.
+- Transactions that touch several partitions require coordination to preserve global serializability and atomicity. Local serial execution alone cannot guarantee global serializability.
+
+```text
+Partition 1 / Core 1: [T1][T4][T7]
+Partition 2 / Core 2: [T2][T5][T8]
+Partition 3 / Core 3: [T3][T6][T9]
+                       each lane is serial; lanes run concurrently
+```
+
+This model is attractive when the workload can be partitioned so most transactions stay local; hot partitions, shared global indexes or cross-partition updates reduce scalability. H-Store is a representative research architecture for in-memory, partitioned OLTP with single-threaded partition execution and predeclared transaction procedures.
+
+#### Limitations of Actual Serial Execution
+
+- Memory capacity must include data, indexes and operational overhead; an in-memory system still needs a durability strategy (e.g., logging/checkpoints and/or appropriately durable replication). RAM alone does not provide durability.
+- Disk misses, slow commits, long-running queries, network coordination and expensive application logic can stall the lane.
+- Scaling by partitioning helps only when the data and workload can be divided effectively.
+- Stored procedures reduce communication stalls; they do not themselves guarantee serializability if the engine runs procedures concurrently without adequate concurrency control.
+
+Actual serial execution is a design choice, not the definition of Serializable. The conditions that make it viable are low transaction service time, little blocking I/O, minimized client interaction, and a workload with good locality.
 
 #### Does It Solve the Last-Item Race?
 Yes, provided the read, stock check, decrement, and order insertion are all inside the same Serializable transaction, and competing operations use appropriate concurrency controls too.
@@ -310,4 +434,6 @@ COMMIT;
 - [MySQL 8.4: InnoDB Consistent Nonlocking Reads](https://dev.mysql.com/doc/refman/8.4/en/innodb-consistent-read.html)
 - [MySQL 8.4: InnoDB Transaction Isolation Levels](https://dev.mysql.com/doc/refman/8.4/en/innodb-transaction-isolation-levels.html)
 - Designing Data-Intensive Applications, transactions chapter (weak isolation levels and preventing lost updates).
+- Designing Data-Intensive Applications, transactions chapter (serializability and actual serial execution).
+- [Low Overhead Concurrency Control for Partitioned Main Memory Databases (Jones et al., SIGMOD 2010)](https://www.cs.umd.edu/~abadi/papers/hstore-cc.pdf)
 - ChatGPT technical discussion, 2026-12-27.
