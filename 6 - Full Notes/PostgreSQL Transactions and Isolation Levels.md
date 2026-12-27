@@ -97,12 +97,139 @@ Reading the same row again and observing a changed value is a nonrepeatable read
 
 Reading committed data does not make that data permanently current or guarantee that a later decision based on it remains valid.
 
+#### Dirty Reads vs Dirty Writes
+
+A dirty read consumes somebody else's **uncommitted** state. A dirty write overwrites somebody else's **uncommitted** state.
+
+| Step | Transaction A | Transaction B |
+| --- | --- | --- |
+| 1 | UPDATE balance from 100 to 150; not committed | |
+| 2 | | Ordinary SELECT would read 150 if dirty reads were allowed |
+| 3 | | UPDATE balance to 200 before A finishes would be a dirty write if allowed |
+| 4 | ROLLBACK | B's observation or overlapping write depended on a state that never committed |
+
+Read Committed prevents these through different mechanisms:
+
+- **Read visibility:** With MVCC, B's ordinary SELECT reads the previous committed version (100), rather than A's uncommitted 150. In a lock-based implementation, a reader can instead wait for the conflicting writer to finish.
+- **Write exclusion:** A's UPDATE obtains a conflicting-write lock and normally retains it until COMMIT or ROLLBACK. B's UPDATE must wait or fail rather than overwrite the uncommitted row. If A rolls back, B can modify the restored committed state. If A commits, B can proceed against the committed new row (subject to its statement conditions).
+- Dirty-write prevention is not unique to Read Committed: mainstream transactional engines also prevent dirty writes at Read Uncommitted.
+
+Do not confuse dirty writes with lost updates: B may still overwrite A's **committed** change using an earlier read. The database serialized the writes, but the application made its decision from stale data.
+
+In a traditional lock-based implementation, Read Committed generally releases shared read locks after reading (or at statement end, depending on engine); lock-based Repeatable Read retains shared locks on read rows until transaction completion. Both normally retain exclusive locks on modified rows until transaction completion. PostgreSQL instead uses MVCC for ordinary reads at both levels; it does not need transaction-long shared row locks to make reads repeatable.
+
 ### Repeatable Read
 PostgreSQL uses a stable transaction snapshot established by the first non-transaction-control statement, not necessarily by BEGIN itself. A transaction can still see its own changes.
 
 In the example above, both ordinary queries see 10 even if another transaction has committed 9.
 
+#### How MVCC Provides Repeatable Reads
+
+MVCC (multi-version concurrency control) keeps multiple versions of changed rows, with transaction visibility metadata. A snapshot is a logical rule for deciding which version a query may see, not a full copy of the database.
+
+Suppose a row contains balance = 100 when A establishes its snapshot.
+
+| Step | Transaction A (Repeatable Read) | Transaction B |
+| --- | --- | --- |
+| 1 | SELECT -> 100 (snapshot S1) | |
+| 2 | | UPDATE balance = 150; COMMIT |
+| 3 | SELECT -> 100 (same S1) | |
+| 4 | COMMIT | |
+| 5 | New transaction: SELECT -> 150 | |
+
+```text
+Versions of the row:
+  v1: balance = 100 (visible to A's snapshot)
+  v2: balance = 150 (committed after A's snapshot)
+
+Read Committed: new SELECT -> new snapshot -> v2
+Repeatable Read: new SELECT -> same snapshot -> v1
+```
+
+The old version remains available while existing snapshots need it. A transaction also sees its own modifications. Long-running snapshots can delay cleanup of old versions.
+
+The key distinction: Read Committed refreshes the visibility boundary per ordinary SQL statement; snapshot-based Repeatable Read preserves it across ordinary reads in the transaction. Neither necessarily blocks competing writers just because an ordinary read occurred.
+
 PostgreSQL's Repeatable Read also prevents phantom reads: concurrent commits do not change the matching row set observed by repeated queries with the same condition. It still does not provide all Serializable guarantees.
+
+#### Can Repeatable Read Still Allow Lost Updates?
+
+A lost update occurs when two transactions read the same state, independently calculate their changes and one overwrites the other's committed result.
+
+Suppose a counter is 100. A wants to add 10 and B wants to add 20. The intended final result is 130.
+
+| Step | Transaction A | Transaction B |
+| --- | --- | --- |
+| 1 | SELECT value -> 100 | |
+| 2 | | SELECT value -> 100 |
+| 3 | Calculate 110 and UPDATE value = 110; COMMIT | |
+| 4 | | Calculate 120 and UPDATE value = 120; COMMIT |
+
+If both writes are accepted, final value = 120, and A's increment is lost. The writes need not overlap while uncommitted.
+
+**Repeatable reads and lost-update prevention are different guarantees.** The former concerns what you see; the latter concerns whether a write derived from a stale observation is accepted. A stable snapshot alone does not make a read-modify-write operation safe.
+
+The outcome also depends on the engine's implementation:
+
+- PostgreSQL Read Committed: the above fixed-value update can succeed twice, losing A's increment.
+- MySQL InnoDB Repeatable Read: ordinary SELECT uses a stable snapshot, but UPDATE operates on current rows with locking. Without a version condition or a locking read, B's fixed-value update can overwrite A's committed value.
+- PostgreSQL Repeatable Read implements snapshot isolation with concurrent-update conflict detection. If B's snapshot predates A's committed change to the same target row, B's attempted update fails with a serialization error (SQLSTATE 40001), rather than silently overwriting it. Roll back and retry the whole transaction from fresh reads. This does not protect against a stale value obtained outside the transaction.
+- A lock-based Repeatable Read that retains shared locks on the target rows may block competing writers or cause a deadlock when both readers try to upgrade to write locks. One transaction can be aborted and retried.
+
+Do not treat the label Repeatable Read as a universal promise about lost updates. Classical snapshot isolation also rejects conflicting concurrent writes to the same item, whereas stable snapshot visibility alone does not imply that conflict rule.
+
+#### Three Explicit Solutions to Lost Updates
+
+**1. Atomic database operation — express the change, not the stale final value.**
+
+```sql
+UPDATE counters SET value = value + 10 WHERE id = 1;
+-- Concurrent operation:
+UPDATE counters SET value = value + 20 WHERE id = 1;
+```
+
+At PostgreSQL Read Committed, competing updates to the same row are coordinated and the waiting update applies its expression to the latest target version. Both additions survive; final value = 130. This avoids the gap between a client-side read and write. At stronger isolation, a conflicting update may need a transaction retry instead. Suitable for counters, simple arithmetic and other changes expressible inside one statement. A single atomic statement that blindly sets a stale constant is not enough.
+
+**2. Conditional write — compare and set (optimistic concurrency control).**
+
+```sql
+-- Both clients originally read value = 100, version = 7.
+UPDATE counters
+SET value = 120, version = version + 1
+WHERE id = 1 AND version = 7;
+```
+
+If A already changed the row and incremented its version to 8, B's stale condition fails at Read Committed (zero affected rows). Reread and recompute, retry with a bound, or return an edit conflict. Some isolation levels may instead raise a serialization error. The application must check the result and all relevant writers must maintain the version.
+
+A conditional write can also enforce a business precondition directly, for example:
+
+```sql
+UPDATE products SET stock = stock - 1
+WHERE id = 42 AND stock > 0;
+```
+
+Check affected-row count before creating an order in the same transaction. A version check detects intervening changes; a business predicate checks whether the intended operation is still allowed. They are related but not identical. See [[Optimistic Locking]] and [[Race Conditions]].
+
+**3. Explicit locking — protect the read-modify-write sequence (pessimistic concurrency control).**
+
+```sql
+BEGIN;
+SELECT value FROM counters WHERE id = 1 FOR UPDATE;
+-- Compute new_value from the locked row in application code.
+UPDATE counters SET value = :new_value WHERE id = 1;
+COMMIT;
+```
+
+At Read Committed, when both clients follow this protocol, B waits for A's lock, then reads 110 and calculates 130. The lock spans the read, decision and write. With PostgreSQL Repeatable Read, a changed target may instead cause a serialization failure that requires retry. An ordinary MVCC SELECT is not blocked by the row lock; writers must follow the protected protocol or otherwise avoid blind stale writes. See [[Pessimistic Locking]].
+
+| Approach | Core protection | Best fit | Cost / limitation |
+| --- | --- | --- | --- |
+| Atomic relative update | Execute the calculation on the current row | Counters, increments, simple state changes | Must express operation in database; contention still exists |
+| Conditional write | Detect stale data or invalid precondition at update time | User edits, versioned state, stock reservation | Must inspect outcome; may retry or merge |
+| Explicit locking | Prevent conflicting writers during protected read/decision/write | Complex short transactions | Waiting, deadlocks, lock scope |
+| Database conflict detection | Abort concurrent conflicting updates | PostgreSQL Repeatable Read, stronger isolation | Whole-transaction retries; snapshot isolation still permits write skew |
+
+Conditional writes and atomic operations can be combined. A multi-row invariant may need additional constraints, coordinated locks or Serializable isolation; protecting one row does not automatically protect an entire business rule.
 
 #### Write Skew: A Stable Snapshot Does Not Guarantee Jointly Valid Decisions
 Business rule: At least one of doctors A and B must remain on call.
@@ -179,3 +306,8 @@ COMMIT;
 - [PostgreSQL Transactions](https://www.postgresql.org/docs/current/tutorial-transactions.html)
 - [PostgreSQL Isolation](https://www.postgresql.org/docs/current/transaction-iso.html)
 - [PostgreSQL Glossary](https://www.postgresql.org/docs/current/glossary.html)
+- [PostgreSQL Explicit Locking](https://www.postgresql.org/docs/current/explicit-locking.html)
+- [MySQL 8.4: InnoDB Consistent Nonlocking Reads](https://dev.mysql.com/doc/refman/8.4/en/innodb-consistent-read.html)
+- [MySQL 8.4: InnoDB Transaction Isolation Levels](https://dev.mysql.com/doc/refman/8.4/en/innodb-transaction-isolation-levels.html)
+- Designing Data-Intensive Applications, transactions chapter (weak isolation levels and preventing lost updates).
+- ChatGPT technical discussion, 2026-12-27.

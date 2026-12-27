@@ -38,7 +38,7 @@ COMMIT;
 
 At PostgreSQL's default Read Committed level, both transactions can read 1 first. Even if the second update waits for the first transaction's row lock, it can subsequently write the fixed value 0 again. Both orders can commit.
 
-**Adding BEGIN/COMMIT alone does not fix this logic.**
+**Adding BEGIN/COMMIT alone does not fix this logic.** The stock update is a lost update: both requests commit a value based on the same earlier observation, and the second overwrites the first's result. It is not a dirty write, since the competing row update waits for the earlier transaction to finish. See [[PostgreSQL Transactions and Isolation Levels#Can Repeatable Read Still Allow Lost Updates?]] for the engine-specific behavior and three prevention approaches.
 
 ### One Fix: Conditional Update and Result Checking
 
