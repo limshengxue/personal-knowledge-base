@@ -152,6 +152,36 @@ The key distinction: Read Committed refreshes the visibility boundary per ordina
 
 PostgreSQL's Repeatable Read also prevents phantom reads: concurrent commits do not change the matching row set observed by repeated queries with the same condition. It still does not provide all Serializable guarantees.
 
+#### MVCC vs Snapshot vs Snapshot Isolation (SI)
+
+These concepts belong to different layers, not competing approaches.
+
+| Concept | Responsibility |
+| --- | --- |
+| MVCC (Multi-Version Concurrency Control) | Maintain multiple data versions and support visibility checks. |
+| Snapshot | Define which committed versions are visible, plus the transaction's own changes. |
+| Repeatable Read | A SQL isolation level; the minimum standard does not prohibit phantoms. Implementations differ. |
+| Snapshot Isolation (SI) | Use a stable transaction snapshot AND prevent concurrent transactions from committing conflicting writes to the same item. |
+| Serializable Snapshot Isolation (SSI) | Extend SI with checks for nonserializable read/write dependencies. |
+
+MVCC is a mechanism, not an isolation guarantee. PostgreSQL uses it for ordinary Read Committed queries (fresh statement snapshot), Repeatable Read (transaction snapshot plus same-row write conflict detection, i.e. SI), and Serializable (SI plus dependency monitoring, i.e. SSI).
+
+For example, A reads balance 100; B changes it to 150 and commits. A's next ordinary read sees 150 under Read Committed and 100 under SI. Both use versioned storage. The key difference is the lifetime of the visibility boundary.
+
+Under SI, if A also tries to update that same row after B commits, the conflict rule rejects the stale concurrent write. First-committer-wins and first-updater-wins are ways to enforce this rule. A stable read view by itself is insufficient: an engine may use snapshots for reads yet use current-row locking for writes and accept stale fixed-value updates (e.g., InnoDB Repeatable Read). Do not infer SI from the names MVCC or Repeatable Read alone.
+
+MVCC storage details vary. PostgreSQL keeps old tuple versions and reclaims obsolete versions using VACUUM; InnoDB uses undo history to reconstruct older versions and purges history when no longer needed. Long-lived snapshots can delay reclamation in either architecture.
+
+| Anomaly | PostgreSQL Read Committed | PostgreSQL Repeatable Read (SI) | PostgreSQL Serializable (SSI) |
+| --- | --- | --- | --- |
+| Dirty read / dirty write | Prevented | Prevented | Prevented |
+| Nonrepeatable read | Possible | Prevented | Prevented |
+| Phantom read | Possible | Prevented | Prevented |
+| Lost update in a concurrent read-modify-write transaction | Possible | Prevented | Prevented |
+| Write skew | Possible | Possible | Prevented |
+
+The lost-update guarantee assumes the read and write are in the same transaction; stale data obtained before the transaction remains an application concern. Serializable protection also requires the transactions participating in the invariant to use appropriate isolation/control.
+
 #### Phantom Reads: When the Matching Row Set Changes
 
 A nonrepeatable read is a change to the value or existence of a previously read row. A phantom read concerns a repeated query's predicate: concurrent committed changes cause a different set of rows to match.
@@ -318,6 +348,44 @@ Three major implementation approaches:
 
 PostgreSQL Serializable uses SSI, not a single transaction execution thread. Its predicate-read tracking identifies when a concurrent write could have changed a prior read result. The database can abort a transaction to prevent unsafe histories, including write skew. A serialization failure is not a database crash; it is a correctness-preserving rejection.
 
+#### How Serializable Snapshot Isolation (SSI) Detects Unsafe Histories
+
+SI guarantees snapshot visibility and rejects same-item concurrent write conflicts, but it cannot prevent all cross-item dependencies. SSI retains SI and monitors dependencies that could make the committed outcome incompatible with any serial order.
+
+A dependency arrow represents an ordering requirement in an equivalent serial history, not necessarily wall-clock execution order.
+
+| Dependency | Example | Required apparent order |
+| --- | --- | --- |
+| WR (write-read) | T2 reads a version written by T1 | T1 before T2 |
+| WW (write-write) | T2 writes the successor of a version written by T1 | T1 before T2 |
+| RW (read-write anti-dependency) | T1 reads an earlier version or predicate result; concurrent T2 writes a change invisible to T1 | T1 before T2 |
+
+The RW anti-dependency can point against the actual commit order. It includes predicate reads: an insert can conflict with a prior query that found no matching rows.
+
+In the two-doctor write-skew example, T1 reads B on duty and writes A off duty; T2 reads A on duty and writes B off duty. This gives two opposed RW dependencies:
+
+```text
+T1 --rw (read B, changed by T2)--> T2
+T2 --rw (read A, changed by T1)--> T1
+```
+
+T1 must precede T2 and T2 must precede T1 to explain both observations. A cycle means no equivalent serial order exists. SI accepts these disjoint writes; SSI rejects an unsafe combination by aborting a transaction.
+
+SSI need not maintain or search the entire serialization graph. Every serialization anomaly under SI contains a dangerous structure of two consecutive RW anti-dependencies:
+
+```text
+T_in --rw--> T_pivot --rw--> T_out
+```
+
+With relevant overlap and commit-order conditions, this structure signals a possible cycle. PostgreSQL uses commit-order and read-only optimizations to reduce unnecessary aborts. It may still reject a history that could have been serialized, because a dangerous structure is a necessary but not sufficient condition for an actual cycle.
+
+PostgreSQL tracks reads using nonblocking predicate-read markers (SIReadLock), at a granularity that can include tuple, page or relation, depending on the query plan. These markers help detect conflicts involving prior reads followed by writes; version metadata also helps detect a concurrent write that was invisible to a reader. Unlike blocking shared or range locks, SIReadLock does not itself block writes or cause deadlocks. Normal write locks still exist, so SSI is not entirely lock-free.
+
+Practical implications:
+- A serialization error (SQLSTATE 40001) requires rollback and retry of the entire transaction, including reads and decisions.
+- SSI trades some dependency-tracking overhead and possible wasted work for concurrent execution without using blocking read locks to enforce serializability.
+- Compare with lock-based Serializable: 2PL coordinates conflicting operations proactively, while SSI can abort potentially unsafe histories. Neither requires every transaction to execute physically one at a time.
+
 #### Why Actual Single-Threaded Serial Execution Became Feasible
 
 Traditional disk-oriented databases interleave transactions partly because a thread waiting for a random disk read could otherwise leave the CPU idle. Two workload/hardware changes made an alternative practical:
@@ -436,4 +504,6 @@ COMMIT;
 - Designing Data-Intensive Applications, transactions chapter (weak isolation levels and preventing lost updates).
 - Designing Data-Intensive Applications, transactions chapter (serializability and actual serial execution).
 - [Low Overhead Concurrency Control for Partitioned Main Memory Databases (Jones et al., SIGMOD 2010)](https://www.cs.umd.edu/~abadi/papers/hstore-cc.pdf)
-- ChatGPT technical discussion, 2026-12-27.
+- [PostgreSQL wiki: Serializable — dependency model and SSI algorithm](https://wiki.postgresql.org/wiki/Serializable)
+- Ports and Grittner, [Serializable Snapshot Isolation in PostgreSQL (VLDB 2012)](https://cse.buffalo.edu/adblab/people/zzhao35/teaching/cse707_fall21/ssi.pdf)
+- ChatGPT technical discussions, 2026-12-27 and 2026-12-28.
