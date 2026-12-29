@@ -11,6 +11,7 @@
 - [[Optimistic Locking]] detects stale updates at save time.
 - [[Pessimistic Locking]] protects a transaction's critical steps with locks.
 - [[Zombie Processes and Fencing Tokens]] explains how resource-side epoch checks reject stale owners after lease expiry or leader failover.
+- [[Monotonic Clocks and Time-of-Day Clocks]] compares elapsed-time measurement, wall timestamps, clock drift and distributed timeouts.
 - [[Connection Pooling]] bounds and reuses database connection resources.
 
 ## Related Topics
