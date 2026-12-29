@@ -24,6 +24,8 @@ Possible causes of stale workers:
 
 Checking that a lease is still valid immediately before writing is insufficient: a process can pause after the check, and a request can be delayed in the network after it was sent.
 
+Use an appropriate local monotonic clock for lease-duration measurement instead of subtracting wall-clock timestamps. This avoids wall-clock jumps, but does not solve process pauses, delayed messages, or coordinator failover. See [[Monotonic Clocks and Time-of-Day Clocks]] for clock semantics and limitations.
+
 ### Without Fencing
 
 | Event | Worker A | Worker B | Shared resource |
