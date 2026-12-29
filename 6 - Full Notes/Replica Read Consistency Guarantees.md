@@ -85,6 +85,8 @@ Options include primary routing for dependent reads, or waiting for the selected
 
 A single stale read may satisfy all three guarantees when it respects the client's prior reads and writes and exposes a valid history prefix. These guarantees do not by themselves require the freshest global state.
 
+[[Linearizability]] is stronger: it respects real-time precedence across clients. A read-your-writes guarantee alone cannot ensure that an independent consumer sees a producer's completed file upload.
+
 ## Practical Trade-offs
 
 - Stronger read guarantees may incur coordination, waiting, extra session metadata or more load on the primary.
