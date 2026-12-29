@@ -10,7 +10,7 @@ In leaderless replication, a coordinator or client can send writes and reads to 
 
 For strict quorums over the same fixed N replicas, R + W > N ensures the read set intersects the write set. For example, N=3, R=2, W=2 ensures at least one shared replica. If there is an already successful durable write, no conflicting newer writes, no loss of its state, and the reader correctly selects the most recent version, quorum intersection can expose that successful write to a subsequent quorum read.
 
-The inequality is a property of sets, not a complete linearizable replication protocol.
+The inequality is a property of sets, not a complete linearizable replication protocol. See [[Linearizability]] for the required real-time ordering guarantee.
 
 ## Partial Write and Non-Monotonic Read
 
