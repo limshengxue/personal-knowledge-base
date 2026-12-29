@@ -5,6 +5,7 @@
 - [[Race Conditions]] explains why interleaving shared-state operations can change correctness.
 - [[CRDT vs Operational Transformation]] compares deterministic merges and operation transformation for concurrent collaborative edits.
 - [[Version Vectors]] explains causal ordering and detecting concurrent writes.
+- [[Linearizability]] explains atomic operation ordering that respects real-time precedence.
 - [[Deadlocks]] explains circular waiting for held resources.
 - [[PostgreSQL Transactions and Isolation Levels]] covers database concurrency guarantees and retries.
 
