@@ -47,6 +47,7 @@
 - [[Database Replication Strategies]] compares SQL statement replay, physical WAL shipping, and logical row-change replication.
 - [[Leaderless Replication and Quorum Consistency]] explains quorum intersection, failed writes and blocking read repair.
 - [[Linearizability]] explains real-time visibility across clients and asynchronous video processing.
+- [[Consensus and Quorum Coordination]] explains majority commit, safe failover, split-brain prevention and linearizable read authority.
 - [[Version Vectors]] detects causal supersession and concurrent versions.
 - [[Read Replicas]] moves suitable reads to copies.
 - [[Replication Lag]] explains stale reads and read-your-writes safeguards.
