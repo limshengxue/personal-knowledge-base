@@ -55,6 +55,7 @@ Cassandra documents blocking read repair as a way to provide monotonic quorum re
 
 ## Related Concepts
 
+- [[Consensus and Quorum Coordination]] distinguishes leaderless quorum intersection from consensus-backed commitment, leader election and read confirmation.
 - [[Database Replication Strategies]]
 - [[Replica Read Consistency Guarantees]]
 - [[Replication Lag]]
