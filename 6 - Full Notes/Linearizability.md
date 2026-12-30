@@ -113,7 +113,7 @@ See [[PostgreSQL Transactions and Isolation Levels]].
 ## Implementation and Trade-offs
 
 - A single authoritative leader may serve linearizable operations if leadership, replication/commit, reads and failover are coordinated correctly. Merely routing to a node that believes it is the leader is insufficient.
-- Consensus-backed replicated state machines can order updates. Reads must also confirm they observe the necessary committed state (e.g. through a suitable read barrier or correctly implemented leader-lease protocol).
+- Consensus-backed replicated state machines can order updates. Reads must also confirm they observe the necessary committed state (e.g. through a suitable read barrier or correctly implemented leader-lease protocol). See [[Consensus and Quorum Coordination]] for majority commits, leadership changes, read barriers, and CAS.
 - Quorum intersection alone (R + W > N) does not establish linearizability. Partial writes and read visibility can still produce backwards observations. See [[Leaderless Replication and Quorum Consistency]].
 - In a partition, a system cannot simultaneously guarantee linearizability and CAP availability for all requests to non-failing nodes. A linearizable service may need to block or reject operations on a disconnected side rather than return an incorrect result.
 - Linearizable reads do not by themselves guarantee multi-operation atomicity, durability, exactly-once effects, or that a client can tell whether a timed-out write committed.
