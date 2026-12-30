@@ -6,6 +6,7 @@
 - [[CRDT vs Operational Transformation]] compares deterministic merges and operation transformation for concurrent collaborative edits.
 - [[Version Vectors]] explains causal ordering and detecting concurrent writes.
 - [[Linearizability]] explains atomic operation ordering that respects real-time precedence.
+- [[Consensus and Quorum Coordination]] explains distributed agreement, quorum-backed leadership, and the equivalence with fault-tolerant linearizable CAS.
 - [[Deadlocks]] explains circular waiting for held resources.
 - [[PostgreSQL Transactions and Isolation Levels]] covers database concurrency guarantees and retries.
 
